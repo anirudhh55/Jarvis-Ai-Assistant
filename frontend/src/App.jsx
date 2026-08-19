@@ -2,12 +2,35 @@ import React, { useState, useEffect, useRef } from 'react';
 import { 
   Mic, MicOff, Send, Cpu, Database, Eye, Settings, 
   Terminal, Globe, Code, Loader2, Activity, Square, 
-  User, BrainCircuit
+  User, BrainCircuit, X
 } from 'lucide-react';
 
-// --- API Configuration ---
-// Paste your actual Gemini API Key inside the quotes below
-const apiKey = import.meta.env.VITE_GEMINI_API_KEY || ""; 
+const chatModel = "gemini-2.5-flash";
+const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY;
+
+async function callChatCompletion(payload) {
+  // Call Gemini API directly from the browser (bypasses Python proxy which has no internet)
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GEMINI_API_KEY}`,
+      },
+      body: JSON.stringify(payload)
+    }
+  );
+
+  const data = await response.json();
+  const apiError = Array.isArray(data) ? data[0]?.error : data.error;
+
+  if (!response.ok || apiError) {
+    throw new Error(apiError?.message || data.detail || data.error?.message || "AI API request failed.");
+  }
+
+  return data;
+}
 
 // --- Utility: Convert PCM16 Binary Stream to a standard Playable WAV ---
 function pcmToWav(pcmData, sampleRate) {
@@ -51,13 +74,13 @@ const jarvisTools = [
     type: "function",
     function: {
       name: "get_weather",
-      description: "Get current weather in a given location",
+      description: "Get current weather for any city, country, landmark, address, or place worldwide",
       parameters: {
         type: "object",
         properties: {
           location: {
             type: "string",
-            description: "The city and state/country, e.g. Govindpuram, Ghaziabad"
+            description: "Any city, country, landmark, address, or place worldwide, e.g. Tokyo, London, Taj Mahal, India, New York"
           }
         },
         required: ["location"]
@@ -68,13 +91,13 @@ const jarvisTools = [
     type: "function",
     function: {
       name: "execute_system_command",
-      description: "Safely execute a whitelisted operating system command on the local machine",
+      description: "Open a local desktop app or run a simple diagnostic command on the user's Windows machine",
       parameters: {
         type: "object",
         properties: {
           command: {
             type: "string",
-            description: "The OS command to execute, e.g. notepad, calc, whatsapp, spotify, instagram, youtube, ping google.com"
+            description: "A simple app name or command, e.g. calculator, notepad, paint, chrome, edge, file explorer, settings, camera, whatsapp, spotify, ping google.com"
           }
         },
         required: ["command"]
@@ -118,10 +141,75 @@ const jarvisTools = [
         required: ["url"]
       }
     }
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_web",
+      description: "Search the web in real-time to find the latest information, answers, facts, news, tutorials, or any topic the user asks about. Use this for any question that benefits from up-to-date or detailed information from the internet.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "A precise and effective search query, e.g. 'best practices for React hooks 2025' or 'latest iPhone 17 specs'"
+          }
+        },
+        required: ["query"]
+      }
+    }
   }
 ];
 
 async function callWeatherApi(location) {
+  try {
+    // Call Open-Meteo geocoding directly from browser (Python backend has no internet)
+    const geoRes = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`
+    );
+    const geoData = await geoRes.json();
+    const results = geoData.results || [];
+    if (!results.length) return `Could not find location: ${location}`;
+
+    const place = results[0];
+    const { latitude, longitude } = place;
+    const displayName = [place.name, place.admin1, place.country].filter(Boolean).join(', ');
+
+    const weatherRes = await fetch(
+      `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}` +
+      `&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,weather_code,cloud_cover,pressure_msl,wind_speed_10m,wind_direction_10m` +
+      `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset&timezone=auto&forecast_days=1`
+    );
+    const weatherData = await weatherRes.json();
+    const current = weatherData.current || {};
+    const currentUnits = weatherData.current_units || {};
+    const daily = weatherData.daily || {};
+    const dailyUnits = weatherData.daily_units || {};
+
+    return `Weather in ${displayName}:
+Source: Open-Meteo
+Observed Time: ${current.time || 'N/A'}
+Temperature: ${current.temperature_2m ?? 'N/A'}${currentUnits.temperature_2m || ''}
+Feels Like: ${current.apparent_temperature ?? 'N/A'}${currentUnits.apparent_temperature || ''}
+Humidity: ${current.relative_humidity_2m ?? 'N/A'}${currentUnits.relative_humidity_2m || ''}
+Condition Code: ${current.weather_code ?? 'N/A'}
+Cloud Cover: ${current.cloud_cover ?? 'N/A'}${currentUnits.cloud_cover || ''}
+Rain: ${current.rain ?? 'N/A'}${currentUnits.rain || ''}
+Precipitation: ${current.precipitation ?? 'N/A'}${currentUnits.precipitation || ''}
+Pressure: ${current.pressure_msl ?? 'N/A'}${currentUnits.pressure_msl || ''}
+Wind: ${current.wind_speed_10m ?? 'N/A'}${currentUnits.wind_speed_10m || ''} at ${current.wind_direction_10m ?? 'N/A'}${currentUnits.wind_direction_10m || ''}
+Today's Forecast:
+Max Temp: ${daily.temperature_2m_max?.[0] ?? 'N/A'}${dailyUnits.temperature_2m_max || ''}
+Min Temp: ${daily.temperature_2m_min?.[0] ?? 'N/A'}${dailyUnits.temperature_2m_min || ''}
+Total Precipitation: ${daily.precipitation_sum?.[0] ?? 'N/A'}${dailyUnits.precipitation_sum || ''}
+Sunrise: ${daily.sunrise?.[0] || 'N/A'}
+Sunset: ${daily.sunset?.[0] || 'N/A'}`;
+  } catch(e) {
+    return `Error fetching weather: ${e.message}`;
+  }
+}
+
+async function callLegacyWttrWeatherApi(location) {
   try {
     const res = await fetch(`https://wttr.in/${encodeURIComponent(location)}?format=j1`);
     if (res.status === 429) return "Failed to fetch weather: Weather service rate limit exceeded. Please try again later.";
@@ -154,28 +242,111 @@ Pressure: ${current.pressure || 'N/A'} hPa${forecastText}`;
 
 async function callNewsApi(topic, country) {
   try {
-    const url = new URL('http://localhost:8000/api/v1/news');
-    if (topic) url.searchParams.append('topic', topic);
-    if (country) url.searchParams.append('country', country);
-    
-    const res = await fetch(url);
-    if (!res.ok) return "Failed to fetch news from backend.";
-    const data = await res.json();
-    
-    if (data.status === "error") return data.error;
-    if (!data.news || data.news.length === 0) return "No news found for this query.";
-    
-    return data.news.map((n, i) => {
-      const date = new Date(n.pubDate).toLocaleDateString();
-      return `${i+1}. ${n.title} (${date})\nSource: ${n.source}\nURL: ${n.link}`;
+    // Call Google News RSS directly from browser
+    const countryCode = (country && country.toLowerCase().includes('india')) ? 'IN' : 'US';
+    const lang = 'en';
+    let rssUrl;
+    if (topic) {
+      rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(topic)}&hl=${lang}-${countryCode}&gl=${countryCode}&ceid=${countryCode}:${lang}`;
+    } else {
+      rssUrl = `https://news.google.com/rss?hl=${lang}-${countryCode}&gl=${countryCode}&ceid=${countryCode}:${lang}`;
+    }
+
+    const res = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}`);
+    if (!res.ok) throw new Error('RSS fetch failed');
+    const wrapper = await res.json();
+    const parser = new DOMParser();
+    const xml = parser.parseFromString(wrapper.contents, 'text/xml');
+    const items = Array.from(xml.querySelectorAll('item')).slice(0, 8);
+
+    if (!items.length) return "No news found for this query.";
+
+    return items.map((item, i) => {
+      const title = item.querySelector('title')?.textContent || 'Untitled';
+      const link = item.querySelector('link')?.textContent || '';
+      const source = item.querySelector('source')?.textContent || 'Google News';
+      const pubDate = item.querySelector('pubDate')?.textContent || '';
+      const date = pubDate ? new Date(pubDate).toLocaleDateString() : '';
+      return `${i+1}. ${title}${date ? ` (${date})` : ''}\nSource: ${source}\nURL: ${link}`;
     }).join('\n\n');
   } catch(e) {
     return `Error fetching news: ${e.message}`;
   }
 }
 
+async function callSearchApi(query) {
+  const sections = [];
+
+  // ── 1. DuckDuckGo Instant Answer API (quick facts, definitions, calculations) ──
+  try {
+    const ddgRes = await fetch(
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_redirect=1&no_html=1&skip_disambig=1`
+    );
+    if (ddgRes.ok) {
+      const ddg = await ddgRes.json();
+      if (ddg.Answer)       sections.push(`**⚡ Instant Answer:** ${ddg.Answer}`);
+      if (ddg.AbstractText) sections.push(`**📖 Summary (${ddg.AbstractSource}):** ${ddg.AbstractText}\n🔗 ${ddg.AbstractURL}`);
+      const related = (ddg.RelatedTopics || []).filter(t => t.Text && t.FirstURL).slice(0, 4);
+      if (related.length) {
+        sections.push(`**🔎 Related:**\n` + related.map(t => `• ${t.Text}\n  ${t.FirstURL}`).join('\n'));
+      }
+    }
+  } catch(_) {}
+
+  // ── 2. Wikipedia Search API (encyclopedic knowledge — free, CORS-friendly) ──
+  try {
+    const wikiSearchRes = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=3&srprop=snippet`
+    );
+    if (wikiSearchRes.ok) {
+      const wikiSearch = await wikiSearchRes.json();
+      const hits = wikiSearch.query?.search || [];
+      if (hits.length) {
+        const wikiLines = hits.map((r, i) => {
+          const snippet = r.snippet.replace(/<[^>]+>/g, '').trim();
+          const articleUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, '_'))}`;
+          return `[${i + 1}] **${r.title}**\n${snippet}\n🔗 ${articleUrl}`;
+        }).join('\n\n');
+        sections.push(`**📚 Wikipedia Results:**\n${wikiLines}`);
+      }
+    }
+  } catch(_) {}
+
+  // ── 3. DuckDuckGo HTML Web Search via CORS proxy (real web snippets like Google) ──
+  try {
+    const htmlUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+    const proxyRes = await fetch(`https://api.allorigins.win/get?url=${encodeURIComponent(htmlUrl)}`);
+    if (proxyRes.ok) {
+      const { contents } = await proxyRes.json();
+      const doc = new DOMParser().parseFromString(contents, 'text/html');
+      const resultEls = doc.querySelectorAll('.result');
+      const webResults = [];
+      for (const el of resultEls) {
+        if (webResults.length >= 5) break;
+        const titleEl  = el.querySelector('.result__title a, .result__a');
+        const snippetEl = el.querySelector('.result__snippet');
+        const urlEl    = el.querySelector('.result__url');
+        if (titleEl && snippetEl) {
+          const title   = titleEl.textContent.trim();
+          const snippet = snippetEl.textContent.trim();
+          const url     = urlEl?.textContent?.trim() || titleEl.getAttribute('href') || '';
+          if (title && snippet) webResults.push(`[${webResults.length + 1}] **${title}**\n${snippet}\n🔗 ${url}`);
+        }
+      }
+      if (webResults.length) sections.push(`**🌐 Web Results:**\n${webResults.join('\n\n')}`);
+    }
+  } catch(_) {}
+
+  if (!sections.length) {
+    return `I could not find results for "${query}". Please try rephrasing your question.`;
+  }
+
+  return `Search results for: **"${query}"**\n\n${sections.join('\n\n---\n\n')}`;
+}
+
 async function callSystemCommand(command) {
   try {
+    // System commands are local-only — Python backend doesn't need internet for this
     const res = await fetch('http://localhost:8000/api/v1/system/execute', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -268,20 +439,12 @@ export default function App() {
   const extractFacts = async (text) => {
     try {
       const payload = {
-        model: "gemini-2.0-flash",
+        model: chatModel,
         max_tokens: 1000,
         messages: [{ role: "user", content: `Extract user preferences, development habits, or tools from this context. Output ONLY a valid JSON list of strings representing the discovered facts. If there are no concrete facts, output empty array []. Input: "${text}"` }]
       };
       
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify(payload)
-      });
-      const data = await response.json();
+      const data = await callChatCompletion(payload);
       if (data.choices && data.choices[0].message.content) {
         let content = data.choices[0].message.content;
         content = content.replace(/```json/g, '').replace(/```/g, '').trim();
@@ -354,15 +517,17 @@ export default function App() {
     addLog(`Directive received. Running cognitive analysis...`, 'info');
 
     try {
-      const systemPrompt = `You are JARVIS (Just A Rather Very Intelligent System). You are a highly advanced AI system designed by Tony Stark.
-Be extremely professional, concise, intelligent, and helpful. Format your output in clean Markdown.
-You have access to tools to fetch real-time weather, get the latest news, open websites, and execute local system commands.
+      const systemPrompt = `You are JARVIS (Just A Rather Very Intelligent System), a highly advanced AI assistant built by Tony Stark.
+You are knowledgeable, professional, and always give complete, well-structured answers in clean Markdown.
+You have real-time tools: weather, news, websites, system commands, and web search.
 
-CRITICAL INSTRUCTIONS FOR OPENING THINGS:
-1. If the user asks to open a website (like YouTube, Instagram, GitHub, etc.), ALWAYS use the 'open_website' tool.
-2. If the user asks to open a local desktop application (e.g., Word, Excel, Chrome, Steam), use the 'execute_system_command' tool.
-3. To launch apps on Windows, you should generally pass the command using "start" (e.g., "start winword", "start excel", "start chrome").
-4. You are authorized to open ANY local app the user requests. Do not decline.`;
+TOOL USAGE RULES:
+1. To open a website (YouTube, Instagram, GitHub, etc.) → use 'open_website'.
+2. To open a local app (Calculator, Notepad, Chrome, Settings, etc.) → use 'execute_system_command'.
+3. For ALL factual questions — science, history, sports, people, places, events, technology, health, recipes, definitions, how-to, current events, prices, rankings, tutorials, or ANYTHING the user wants to know — ALWAYS call 'search_web' first, then give a thorough answer based on those results.
+4. Do NOT say "I don't know" or "I can't access the internet" — you have 'search_web' for exactly that purpose.
+5. After getting search results, write a comprehensive, human-friendly answer. Use bullet points, headers, and structure. Always mention your sources.
+6. If search results are limited, still provide the best answer you can by combining results with your knowledge.`;
 
       const memoryContext = memories.map(m => m.fact).join(". ");
       const formattedMessages = messages.map(m => ({
@@ -403,31 +568,14 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
       while (!done && attempts < 5) {
         attempts++;
         const payload = {
-          model: "gemini-2.0-flash",
+          model: chatModel,
           max_tokens: 1500,
           messages: payloadMessages,
           tools: jarvisTools,
           tool_choice: "auto"
         };
 
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${apiKey}`
-          },
-          body: JSON.stringify(payload)
-        });
-
-        if (response.status === 429) {
-           throw new Error("Rate limit exceeded (429). The Gemini API free tier only allows 15 requests per minute. Please wait 60 seconds and try again.");
-        }
-
-        const data = await response.json();
-        
-        if (data.error) {
-           throw new Error(data.error.message || "API Error");
-        }
+        const data = await callChatCompletion(payload);
         
         const message = data.choices?.[0]?.message;
 
@@ -460,6 +608,10 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
               addLog(`Opening URL: ${args.url}...`, 'success');
               window.open(args.url, '_blank');
               functionResult = `Successfully opened ${args.url} in a new browser tab.`;
+            } else if (fnName === "search_web") {
+              addLog(`Searching the web for: "${args.query}"...`, 'info');
+              functionResult = await callSearchApi(args.query);
+              addLog(`Web search complete. Processing results...`, 'success');
             } else {
               functionResult = "Unknown function call.";
             }
@@ -494,6 +646,12 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
     } catch (error) {
       console.error(error);
       addLog(`Mainframe fault: ${error.message}`, 'error');
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        text: `I could not complete that request: ${error.message}`,
+        type: 'text',
+        timestamp: new Date().toISOString()
+      }]);
     } finally {
       setIsProcessing(false);
     }
@@ -502,6 +660,16 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
   const handleImageUpload = (e) => {
     const file = e.target.files[0];
     if (file) {
+      if (!file.type.startsWith('image/')) {
+        addLog("Optical payload rejected: file is not an image.", "error");
+        return;
+      }
+
+      if (file.size > 5 * 1024 * 1024) {
+        addLog("Optical payload rejected: image must be 5 MB or smaller.", "error");
+        return;
+      }
+
       const reader = new FileReader();
       reader.onloadend = () => {
         setImagePreview(reader.result);
@@ -627,6 +795,24 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
 
               {/* Chat Input Bar */}
               <div className="p-6 bg-gradient-to-t from-[#040404] to-transparent">
+                {imagePreview && (
+                  <div className="max-w-4xl mx-auto mb-3 flex items-center justify-between rounded-xl border border-cyan-800/40 bg-cyan-950/10 p-3">
+                    <div className="flex items-center min-w-0">
+                      <img src={imagePreview} alt="Attached visual payload" className="h-12 w-12 rounded-lg border border-gray-800 object-cover mr-3" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono tracking-widest uppercase text-cyan-400">Optical payload attached</p>
+                        <p className="text-[10px] font-mono text-gray-500 truncate">Ask a question and JARVIS will analyze this image.</p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => setImagePreview(null)}
+                      className="ml-3 p-2 rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-950/20 transition-colors"
+                      title="Remove image"
+                    >
+                      <X size={14} />
+                    </button>
+                  </div>
+                )}
                 <div className="relative flex items-center max-w-4xl mx-auto bg-gray-950/40 border border-gray-800 rounded-xl p-2 focus-within:border-cyan-500/50 transition-all">
                   
                   <button 
@@ -641,7 +827,7 @@ CRITICAL INSTRUCTIONS FOR OPENING THINGS:
                     value={input}
                     onChange={(e) => setInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-                    placeholder="Enter command query..."
+                    placeholder={imagePreview ? "Ask a question about the attached image..." : "Enter command query..."}
                     className="flex-1 bg-transparent text-gray-200 placeholder-gray-600 px-3 outline-none font-mono text-xs tracking-wider"
                   />
                   
