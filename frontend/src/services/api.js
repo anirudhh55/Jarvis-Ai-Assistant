@@ -180,7 +180,7 @@ export const memoriesApi = {
 };
 
 export const actionsApi = {
-  tasks: () => apiRequest('/api/v1/tasks'),
+  tasks: (signal) => apiRequest('/api/v1/tasks', { signal }),
   schedule: (body) => apiRequest('/api/v1/tasks', { method: 'POST', body }),
   cancel: (id) => apiRequest(`/api/v1/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   notices: () => apiRequest('/api/v1/notices'),
@@ -192,7 +192,7 @@ export const actionsApi = {
 };
 
 export const calendarApi = {
-  status: () => apiRequest('/api/v1/calendar'),
+  status: (signal) => apiRequest('/api/v1/calendar', { signal }),
   authorize: (actions = false) => apiRequest(`/api/v1/calendar/authorize?actions=${actions}`, { method: 'POST' }),
   complete: (body) => apiRequest('/api/v1/calendar/complete', { method: 'POST', body }),
   disconnect: () => apiRequest('/api/v1/calendar', { method: 'DELETE' }),

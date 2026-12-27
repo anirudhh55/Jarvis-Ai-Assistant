@@ -245,36 +245,7 @@ button:focus-visible, a:focus-visible {
 .studio-icon-button.recording, .studio-send.recording { background: #492538; color: #ffc2d4; }
 
 .studio-feed { padding: clamp(16px, 3.3vw, 43px) clamp(14px, 3.8vw, 54px) 16px; }
-.chat-welcome, .studio-messages { max-width: 920px; margin-inline: auto; }
-.studio-messages { display: grid; gap: 18px; }
-.chat-hero {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  align-items: center;
-  min-height: clamp(250px, 35vh, 365px);
-  overflow: hidden;
-  border: 1px solid #335363;
-  border-radius: 15px;
-  background: radial-gradient(ellipse at 92% 55%, #133849, transparent 70%), #0e202e;
-}
-.chat-hero-art {
-  position: absolute;
-  z-index: -1;
-  width: 70%;
-  height: 100%;
-  right: 0;
-  object-fit: cover;
-  object-position: 52% 44%;
-  mask-image: linear-gradient(to right, transparent, black 30%);
-}
-.chat-hero::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(90deg, #0a1b29 0%, #0a1b29db 31%, transparent 68%);
-}
+.studio-messages { max-width: 920px; margin-inline: auto; display: grid; gap: 18px; }
 .hud-frame {
   position: absolute;
   inset: 10px;
@@ -291,52 +262,20 @@ button:focus-visible, a:focus-visible {
     linear-gradient(currentColor, currentColor) right bottom / 1px 20px;
   background-repeat: no-repeat;
 }
-.chat-hero-copy { position: relative; padding: clamp(24px, 4vw, 54px); }
-.chat-hero h1, .studio-auth-copy h1 {
+.studio-auth-copy h1 {
   font-size: clamp(35px, 4.85vw, 74px);
   font-weight: 730;
   line-height: .98;
   letter-spacing: -.05em;
 }
-.chat-hero h1 em, .studio-auth-copy h1 em {
+.studio-auth-copy h1 em {
   color: var(--studio-blue);
   font-family: inherit;
   font-weight: inherit;
   font-style: normal;
   text-shadow: 0 0 25px #54c1f02e;
 }
-.chat-hero p, .studio-auth-copy p { max-width: 32ch; margin-top: 16px; color: #b9cfdb; font-size: 15px; line-height: 1.55; }
-.starter-title {
-  margin: 23px 0 11px;
-  font: 650 12px/1.4 "Cascadia Code", Consolas, monospace;
-  letter-spacing: .10em;
-  text-transform: uppercase;
-  color: #c0dfed;
-}
-.starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.starter-card {
-  min-height: 70px;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 10px 13px;
-  text-align: left;
-  background: #101f2b;
-  border: 1px solid var(--studio-line);
-  border-radius: 9px;
-  transition: border-color .18s ease, background .18s ease, transform .18s ease;
-}
-.starter-card:hover { border-color: #3b809a; background: #142b3a; transform: translateY(-2px); }
-.starter-icon { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 11px; }
-.starter-icon.gold { background: #362919; color: #ffd086; }
-.starter-icon.blue { background: #163843; color: #a4edff; }
-.starter-icon.mint { background: #253a36; color: #a7e1c8; }
-.starter-icon.copper { background: #38222a; color: #ffc3ad; }
-.starter-copy { flex: 1; min-width: 0; }
-.starter-copy strong, .starter-copy small { display: block; }
-.starter-copy strong { font-size: 13px; font-weight: 650; }
-.starter-copy small { margin-top: 3px; color: var(--studio-muted); font-size: 12px; }
-.starter-arrow { color: var(--studio-muted); flex: none; }
+.studio-auth-copy p { max-width: 32ch; margin-top: 16px; color: #b9cfdb; font-size: 15px; line-height: 1.55; }
 
 .studio-composer-area {
   flex-shrink: 0;
@@ -431,21 +370,6 @@ button:focus-visible, a:focus-visible {
   .studio-topbar { padding-inline: 8px; }
   .studio-topbar .studio-icon-button { width: 32px; }
   .studio-status { padding-inline: 3px; font-size: 11px; }
-  .chat-hero { min-height: 230px; border-radius: 19px; align-items: flex-end; }
-  .chat-hero-copy { padding: 18px; }
-  .chat-hero-art { width: 86%; opacity: .8; object-position: 55% 48%; }
-  .chat-hero::after { background: linear-gradient(90deg, #0a1b29, #0a1b2946 80%), linear-gradient(0deg, #0a1b29e6, transparent 70%); }
-  .chat-hero p { font-size: 13px; margin-top: 10px; }
-  .starter-grid { gap: 8px; }
-  .starter-card { padding: 8px; gap: 7px; }
-  .starter-icon { width: 29px; height: 29px; }
-  .starter-icon svg { width: 15px; }
-  .starter-copy small { font-size: 11px; }
-  .starter-arrow { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .starter-card { transition: none; }
-  .starter-card:hover { transform: none; }
 }
 .jarvis-media-bar {
   display: flex;

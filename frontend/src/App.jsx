@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarDays,
   CalendarClock,
   FolderOpen,
   Check,
   Headphones,
   ImagePlus,
+  LayoutDashboard,
   Loader2,
   Menu,
   MessageSquare,
@@ -13,16 +15,18 @@ import {
   Pencil,
   Plus,
   ArrowUp,
+  Search,
   Settings,
   Square,
   Terminal,
   Trash2,
   Volume2,
   VolumeX,
+  Waypoints,
   X,
 } from 'lucide-react';
 import AuthScreen from './components/AuthScreen.jsx';
-import ChatWelcome from './components/ChatWelcome.jsx';
+import ChatWelcome, { CommandClock } from './components/ChatWelcome.jsx';
 import ConfirmModal from './components/ConfirmModal.jsx';
 import MessageBubble from './components/MessageBubble.jsx';
 import SettingsDrawer from './components/SettingsDrawer.jsx';
@@ -67,6 +71,7 @@ import {
   supportsMediaRecorder,
   unlockSpeechSynthesis,
 } from './services/voice.js';
+import './command-center.css';
 
 const DEFAULT_PREFS = {
   voice_enabled: true,
@@ -96,6 +101,7 @@ function makeWelcomeMessage(userName) {
 function getAssistantStatus(appSettings, activity) {
   if (!appSettings) return { text: 'Offline', tone: 'offline' };
   if (!appSettings.ai_configured) return { text: 'AI key needed', tone: 'offline' };
+  if (activity.liveStatus) return { text: activity.liveStatus, tone: 'active' };
   if (activity.isListening) return { text: 'Listening', tone: 'active' };
   if (activity.isTranscribing) return { text: 'Transcribing', tone: 'active' };
   if (activity.speakingMessageId) return { text: 'Speaking', tone: 'active' };
@@ -262,9 +268,11 @@ export default function App() {
 
   // Navigation & layout state
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [commandCenterOpen, setCommandCenterOpen] = useState(true);
+  const [conversationSearch, setConversationSearch] = useState('');
   const [logsOpen, setLogsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState(null);
   const [desktopOpen, setDesktopOpen] = useState(false);
   const [activeProject, setActiveProject] = useState(null);
   const [upcomingOpen, setUpcomingOpen] = useState(() => new URLSearchParams(window.location.search).has('upcoming'));
@@ -418,7 +426,7 @@ export default function App() {
       } catch (err) {
         notify(err.message, 'error');
       } finally {
-        if (origin === 'workspace') setWorkspaceOpen(true);
+        if (origin === 'workspace') setWorkspaceTab('Calendar');
         else setUpcomingOpen(true);
       }
     }
@@ -500,7 +508,9 @@ export default function App() {
     stopLive();
     setNotices([]);
     setUpcomingOpen(false);
-    setWorkspaceOpen(false);
+    setWorkspaceTab(null);
+    setCommandCenterOpen(true);
+    setConversationSearch('');
     setDesktopOpen(false);
     setDesktopFrame(null);
     setActiveProject(null);
@@ -566,7 +576,7 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isProcessing]);
 
-  const loadConversationDetail = useCallback(async (convId, userName) => {
+  const loadConversationDetail = useCallback(async (convId, userName, showConversation = true) => {
     abortControllerRef.current?.abort();
     setLoadingConversation(true);
     try {
@@ -577,6 +587,7 @@ export default function App() {
       } else {
         setMessages([makeWelcomeMessage(userName)]);
       }
+      if (showConversation) setCommandCenterOpen(false);
       setSidebarOpen(false);
     } catch (err) {
       notify(err.message || 'Could not load conversation.', 'error');
@@ -587,6 +598,7 @@ export default function App() {
 
   const hydrateUserWorkspace = useCallback(async (authenticatedUser) => {
     setUser(authenticatedUser);
+    setCommandCenterOpen(true);
     try {
       const [prefsData, memoriesData, convList] = await Promise.all([
         prefsApi.get().catch(() => DEFAULT_PREFS),
@@ -599,7 +611,7 @@ export default function App() {
       setConversations(safeConvs);
       const general = safeConvs.find(item => !item.project_id);
       if (general) {
-        await loadConversationDetail(general.id, authenticatedUser.display_name);
+        await loadConversationDetail(general.id, authenticatedUser.display_name, false);
       } else {
         setActiveConversationId(null);
         setMessages([makeWelcomeMessage(authenticatedUser.display_name)]);
@@ -719,6 +731,7 @@ export default function App() {
     activeConversationIdRef.current = null;
     setActiveProject(project);
     setActiveConversationId(null);
+    setCommandCenterOpen(false);
     setMessages([makeWelcomeMessage(user?.display_name)]);
     setInput('');
     setSidebarOpen(false);
@@ -1076,6 +1089,7 @@ export default function App() {
     const textToSend = (overrideText ?? input).trim();
     const attachedImage = overrideText === null ? imagePreview : null;
     if (isProcessing || abortControllerRef.current || liveStatus || (!textToSend && !attachedImage)) return;
+    setCommandCenterOpen(false);
     const desktopTarget = textToSend && !attachedImage ? (desktopVoicePinRef.current || desktopTargetRef.current) : null;
     const screenImage = desktopTarget?.selectedText || desktopTarget?.control?.word ? null : desktopTarget?.image;
     const requestImage = attachedImage || screenImage;
@@ -1431,9 +1445,70 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
   }
 
   const voiceSupported = isVoiceInputSupported();
-  const visibleConversations = conversations.filter(item => (item.project_id || null) === (activeProject?.id || null));
+  const searchTerm = conversationSearch.trim().toLocaleLowerCase();
+  const visibleConversations = conversations.filter(item => (item.project_id || null) === (activeProject?.id || null)
+    && (!searchTerm || (item.title || '').toLocaleLowerCase().includes(searchTerm)));
   const isEmptyChat = messages.length === 1 && messages[0].isWelcome;
-  const assistantStatus = getAssistantStatus(appSettings, { isListening, isTranscribing, speakingMessageId, isProcessing });
+  const showingDashboard = commandCenterOpen || isEmptyChat;
+  const assistantStatus = getAssistantStatus(appSettings, { isListening, isTranscribing, speakingMessageId, isProcessing, liveStatus });
+  const liveAvailable = Boolean(liveStatus || (appSettings?.live_voice_available && supportsLiveVoice() && !isProcessing && !isTranscribing));
+  const voiceInputDisabled = !voiceSupported || isProcessing || isTranscribing || Boolean(liveStatus);
+
+  function openDashboard() {
+    setCommandCenterOpen(true);
+    setSidebarOpen(false);
+    if (messageFeedRef.current) messageFeedRef.current.scrollTop = 0;
+  }
+
+  function openWorkspace(tab) {
+    setSidebarOpen(false);
+    setWorkspaceTab(tab);
+  }
+
+  function openUpcoming() {
+    setSidebarOpen(false);
+    setUpcomingOpen(true);
+  }
+
+  function openDesktopGuide() {
+    setSidebarOpen(false);
+    setDesktopOpen(true);
+  }
+
+  function choosePrompt(prompt) {
+    setInput(prompt);
+    textareaRef.current?.focus();
+  }
+
+  function toggleLiveVoice() {
+    if (!liveAvailable) return;
+    if (liveStatus) { stopLive(); return; }
+    cleanupVoiceInput();
+    handleStopSpeaking();
+    startLive({ onTool: handleLiveTool, allowFocus: launchPermission === 'granted' && Boolean(appSettings?.local_system_commands_enabled),
+      hinglish: preferences.hinglish, getDesktopFrame: () => (desktopLivePinRef.current || desktopTargetRef.current)?.image,
+      onSpeechStart: () => {
+        desktopLivePinRef.current = desktopTargetRef.current;
+        desktopLiveReplyRef.current = { text: '', shownAt: 0 };
+        void desktopLivePinRef.current?.hold(true);
+      },
+      onSpeechEnd: () => {
+        void desktopLivePinRef.current?.hold(false);
+        desktopLivePinRef.current = null;
+      },
+      onDesktopTranscript: (text, complete) => {
+        const target = desktopLivePinRef.current;
+        if (!target) return;
+        const reply = desktopLiveReplyRef.current;
+        reply.text += text || '';
+        const now = performance.now();
+        if (reply.text && (complete || now - reply.shownAt > 110)) {
+          reply.shownAt = now;
+          void target.present(reply.text);
+        }
+      },
+    });
+  }
 
   const sidebarContent = (
     <div className="studio-sidebar flex flex-col h-full">
@@ -1441,7 +1516,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
       <div className="studio-sidebar-header">
         <div className="studio-brand">
           <span className="studio-mark" aria-hidden="true" />
-          <span>J.A.R.V.I.S.<small>Assistant</small></span>
+          <span>JARVIS<small>Command Center</small></span>
         </div>
         <button
           type="button"
@@ -1452,6 +1527,15 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
           <X size={18} />
         </button>
       </div>
+
+      <nav className="command-nav" aria-label="Jarvis navigation">
+        <button type="button" aria-current={showingDashboard ? 'page' : undefined} onClick={openDashboard}><LayoutDashboard size={16} aria-hidden="true" />Command Center</button>
+        <button type="button" onClick={openUpcoming}><CalendarClock size={16} aria-hidden="true" />Upcoming</button>
+        <button type="button" onClick={() => openWorkspace('Calendar')}><CalendarDays size={16} aria-hidden="true" />Calendar</button>
+        <button type="button" onClick={() => openWorkspace('Projects')}><FolderOpen size={16} aria-hidden="true" />Projects</button>
+        <button type="button" onClick={() => openWorkspace('Routines')}><Waypoints size={16} aria-hidden="true" />Routines</button>
+        <button type="button" onClick={openDesktopGuide}><MousePointer2 size={16} aria-hidden="true" />Screen Explainer</button>
+      </nav>
 
       {/* Conversations list */}
       <div className="studio-history-heading">
@@ -1467,10 +1551,10 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
 
       <div className="flex-1 min-h-0 overflow-y-auto scrollbar-thin px-3 py-2 space-y-1">
         {visibleConversations.length === 0 ? (
-          <p className="px-2 py-3 text-sm text-gray-400">No saved chats yet.</p>
+          <p className="px-2 py-3 text-sm text-gray-400">{searchTerm ? 'No matching conversations.' : 'No saved chats yet.'}</p>
         ) : (
           visibleConversations.map((conv) => {
-            const isActive = conv.id === activeConversationId;
+            const isActive = !showingDashboard && conv.id === activeConversationId;
             const isEditing = editingConvId === conv.id;
             return (
               <div
@@ -1537,6 +1621,19 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
         )}
       </div>
 
+      <div className="command-voice-module">
+        <h2>Voice status</h2>
+        <div className={`command-voice-wave${isListening || liveStatus || speakingMessageId ? ' active' : ''}`} aria-hidden="true">
+          {[9, 14, 7, 16, 22, 13, 25, 32, 19, 26, 16, 34, 23, 15, 27, 18, 22, 13, 19, 11, 15, 8].map((height, index) => (
+            <i key={index} style={{ '--wave-height': `${height}px` }} />
+          ))}
+        </div>
+        <button type="button" onClick={toggleListen} disabled={voiceInputDisabled} aria-label={isListening ? 'Stop voice capture' : 'Talk to Jarvis'}>
+          {isListening ? <Square size={17} /> : <Mic size={18} />}
+          <span>{isListening ? 'Listening' : isTranscribing ? 'Transcribing' : liveStatus || (voiceSupported ? 'Talk to Jarvis' : 'Microphone unavailable')}</span>
+        </button>
+      </div>
+
       {/* User account footer */}
       <div className="p-3 border-t border-gray-800/80 shrink-0">
         <button
@@ -1584,7 +1681,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
       <main className="flex-1 flex flex-col min-w-0 min-h-0 relative">
 
         {/* Header */}
-        <header className="studio-topbar">
+        <header className="studio-topbar command-topbar">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -1594,17 +1691,21 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
             >
               <Menu size={18} />
             </button>
-            <span className="studio-view-title truncate">{activeProject?.name || 'Command center'}</span>
+            <span className="studio-view-title truncate">{showingDashboard ? 'Command Center' : activeProject?.name || 'Conversation'}</span>
             {activeProject && <button type="button" className="studio-icon-button" aria-label="Back to general chats" title="Back to general chats" onClick={() => handleProjectChange(null)}><X size={14} /></button>}
+            <span className={`studio-status ${assistantStatus.tone}`} role="status">{assistantStatus.text}</span>
           </div>
 
+          <CommandClock />
+
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <span className={`studio-status ${assistantStatus.tone}`} role="status">
-              {assistantStatus.text}
-            </span>
+            <label className="command-search">
+              <Search size={14} aria-hidden="true" />
+              <input type="search" placeholder="Search conversations" aria-label="Search conversations" value={conversationSearch} onChange={event => setConversationSearch(event.target.value)} />
+            </label>
             <button
               type="button"
-              onClick={() => setUpcomingOpen(true)}
+              onClick={openUpcoming}
               className="studio-icon-button relative"
               aria-label={notices.some(notice => !notice.read) ? 'Open Upcoming with unread updates' : 'Open Upcoming'}
               title="Upcoming tasks and briefings"
@@ -1612,7 +1713,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
               <CalendarClock size={17} />
               {notices.some(notice => !notice.read) && <span className="jarvis-unread-dot" />}
             </button>
-            <button type="button" onClick={() => setWorkspaceOpen(true)} className="studio-icon-button" aria-label="Open Workspaces" title="Projects, routines, and Calendar"><FolderOpen size={17} /></button>
+            <button type="button" onClick={() => openWorkspace('Projects')} className="studio-icon-button" aria-label="Open Workspaces" title="Projects, routines, and Calendar"><FolderOpen size={17} /></button>
             {speakingMessageId && (
               <button
                 type="button"
@@ -1659,16 +1760,16 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
         <div className="flex-1 min-h-0 flex relative overflow-hidden">
           <div className="flex-1 min-w-0 min-h-0 flex flex-col z-10">
             {/* Message Feed */}
-            <div ref={messageFeedRef} className="studio-feed flex-1 min-h-0 overflow-y-auto scrollbar-thin">
+            <div ref={messageFeedRef} className={`studio-feed flex-1 min-h-0 overflow-y-auto scrollbar-thin${showingDashboard ? ' command-feed-area' : ''}`}>
               {loadingConversation ? (
                 <div className="h-full flex items-center justify-center text-cyan-400 font-mono text-xs gap-2">
                   <Loader2 size={15} className="animate-spin" /> Loading conversation...
                 </div>
-              ) : isEmptyChat ? (
-                <ChatWelcome onChoosePrompt={(prompt) => {
-                  setInput(prompt);
-                  textareaRef.current?.focus();
-                }} />
+              ) : showingDashboard ? (
+                <ChatWelcome settings={appSettings} model={chatModel} assistantStatus={assistantStatus.text} voiceEnabled={preferences.voice_enabled}
+                  liveStatus={liveStatus} liveAvailable={liveAvailable} notices={notices} memoryCount={memories.length}
+                  conversationCount={conversations.length} drawerOpen={upcomingOpen || Boolean(workspaceTab)}
+                  onChoosePrompt={choosePrompt} onUpcoming={openUpcoming} onWorkspace={openWorkspace} onDesktop={openDesktopGuide} onLive={toggleLiveVoice} />
               ) : (
                 <div className="studio-messages">
                   {messages.map((msg) => (
@@ -1699,36 +1800,9 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
             <div className="studio-composer-area">
               <div className="jarvis-media-bar">
                 <button type="button" aria-pressed={Boolean(liveStatus)}
-                  disabled={!liveStatus && (!appSettings?.live_voice_available || !supportsLiveVoice() || isProcessing || isTranscribing)}
+                  disabled={!liveAvailable}
                   title="Start or end a real-time Gemini voice session"
-                  onClick={() => {
-                    if (liveStatus) { stopLive(); return; }
-                    cleanupVoiceInput();
-                    handleStopSpeaking();
-                    startLive({ onTool: handleLiveTool, allowFocus: launchPermission === 'granted' && Boolean(appSettings?.local_system_commands_enabled),
-                      hinglish: preferences.hinglish, getDesktopFrame: () => (desktopLivePinRef.current || desktopTargetRef.current)?.image,
-                      onSpeechStart: () => {
-                        desktopLivePinRef.current = desktopTargetRef.current;
-                        desktopLiveReplyRef.current = { text: '', shownAt: 0 };
-                        void desktopLivePinRef.current?.hold(true);
-                      },
-                      onSpeechEnd: () => {
-                        void desktopLivePinRef.current?.hold(false);
-                        desktopLivePinRef.current = null;
-                      },
-                      onDesktopTranscript: (text, complete) => {
-                        const target = desktopLivePinRef.current;
-                        if (!target) return;
-                        const reply = desktopLiveReplyRef.current;
-                        reply.text += text || '';
-                        const now = performance.now();
-                        if (reply.text && (complete || now - reply.shownAt > 110)) {
-                          reply.shownAt = now;
-                          void target.present(reply.text);
-                        }
-                      },
-                    });
-                  }}>
+                  onClick={toggleLiveVoice}>
                   <Headphones size={14} />{liveStatus ? 'End Live Voice' : 'Live Voice'}
                 </button>
                 <button type="button" aria-pressed={desktopOpen} onClick={() => {
@@ -1801,7 +1875,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
                 <button
                   type="button"
                   onClick={toggleListen}
-                  disabled={!voiceSupported || isProcessing || isTranscribing || Boolean(liveStatus)}
+                  disabled={voiceInputDisabled}
                   aria-label={isListening ? 'Stop listening' : 'Start voice input'}
                   title={!voiceSupported ? 'Voice input is not supported in this browser' : (isListening ? 'Stop listening' : 'Speak command')}
                   className={`studio-icon-button ${isListening ? 'recording' : ''}`}
@@ -1821,7 +1895,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
                     }
                   }}
                   aria-label="Message JARVIS"
-                  placeholder={imagePreview ? 'Ask about this image…' : 'Message Jarvis…'}
+                  placeholder={imagePreview ? 'Ask about this image…' : 'Type a command or ask Jarvis…'}
                   className="scrollbar-thin"
                 />
 
@@ -1891,7 +1965,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
         </div>
       </main>
 
-      {workspaceOpen && <WorkspacePanel onClose={() => setWorkspaceOpen(false)} notify={notify} confirm={askConfirm}
+      {workspaceTab && <WorkspacePanel initialTab={workspaceTab} onClose={() => setWorkspaceTab(null)} notify={notify} confirm={askConfirm}
         activeProject={activeProject} onSelectProject={handleProjectChange}
         canLaunch={launchPermission === 'granted' && Boolean(appSettings?.local_system_commands_enabled)} />}
 

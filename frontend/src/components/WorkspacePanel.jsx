@@ -9,8 +9,8 @@ const newRoutine = () => ({ name: '', steps: [{ kind: 'app', value: '' }] });
 const localDate = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const newEvent = () => ({ title: '', start: localDate(new Date(Date.now() + 3600000)), end: localDate(new Date(Date.now() + 7200000)), guests: '', minutes: 30 });
 
-export default function WorkspacePanel({ onClose, confirm, notify, activeProject, onSelectProject, canLaunch }) {
-  const [tab, setTab] = useState('Projects');
+export default function WorkspacePanel({ initialTab = 'Projects', onClose, confirm, notify, activeProject, onSelectProject, canLaunch }) {
+  const [tab, setTab] = useState(initialTab);
   const [projects, setProjects] = useState([]);
   const [project, setProject] = useState(activeProject || newProject);
   const [documents, setDocuments] = useState([]);
