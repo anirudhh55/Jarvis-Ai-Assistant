@@ -839,7 +839,7 @@ class JarvisMultiUserTests(unittest.TestCase):
         enabled_settings = replace(settings, enable_local_system_commands=True)
         with patch.dict(os.environ, {"APPDATA": self.tmpdir.name, "PROGRAMDATA": ""}), patch(
             "app.routers.tools.settings", enabled_settings
-        ), patch("app.routers.tools.sys.platform", "win32"), patch("app.routers.tools.os.startfile") as launch:
+        ), patch("app.routers.tools.sys.platform", "win32"), patch("app.routers.tools.os.startfile", create=True) as launch:
             app = self.client.post("/api/v1/system/execute", headers=headers, json={"action": "Discord"})
             website = self.client.post("/api/v1/system/open-website", headers=headers, json={"url": "https://example.com/docs"})
             invalid_url = self.client.post("/api/v1/system/open-website", headers=headers, json={"url": "file:///C:/secret.txt"})
