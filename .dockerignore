@@ -1,0 +1,17 @@
+.git
+.gitignore
+**/node_modules
+**/__pycache__
+**/*.pyc
+backend/venv
+backend/.venv
+backend/data
+**/.env
+**/.env.*
+!**/.env.example
+frontend/dist
+landing-page
+INTERVIEW_PREP.md
+*.db
+*.db-wal
+*.db-shm

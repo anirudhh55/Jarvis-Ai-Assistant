@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: jarvis-assistant
+    plan: free
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jarvis-db
+          property: connectionString
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: ALLOW_REGISTRATION
+        value: "true"
+      - key: ENABLE_LOCAL_SYSTEM_COMMANDS
+        value: "false"
+
+databases:
+  - name: jarvis-db
+    databaseName: jarvis
+    user: jarvis
+    plan: free

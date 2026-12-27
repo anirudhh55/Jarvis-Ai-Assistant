@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install pip-audit && python -m pip_audit -r requirements.txt
+      - run: python -m unittest test_main.py -q
+      - run: |
+          export DATABASE_URL=sqlite:///data/ci_migration.db
+          alembic upgrade head
+          alembic check
+
+  web:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        package: [frontend, landing-page]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ matrix.package }}/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm audit --audit-level=moderate
+      - if: matrix.package == 'frontend'
+        run: node --test chat.test.mjs
