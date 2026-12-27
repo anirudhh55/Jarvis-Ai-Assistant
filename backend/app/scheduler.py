@@ -207,11 +207,15 @@ async def poll_again(stop: asyncio.Event) -> None:
 async def scheduler_loop(stop: asyncio.Event) -> None:
     while not stop.is_set():
         try:
-            tasks = await asyncio.to_thread(claim_tasks)
-            await asyncio.gather(*(run_task(task) for task in tasks))
+            await run_due_tasks()
         except Exception:
             logger.exception("Scheduler poll failed and will retry")
         await poll_again(stop)
+
+
+async def run_due_tasks() -> None:
+    tasks = await asyncio.to_thread(claim_tasks)
+    await asyncio.gather(*(run_task(task) for task in tasks))
 
 
 async def push_loop(stop: asyncio.Event) -> None:

@@ -1,6 +1,6 @@
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import DeclarativeBase, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
 
@@ -15,8 +15,8 @@ def _create_engine(database_url: str) -> Engine:
     if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
     else:
-        kwargs["pool_size"] = 10
-        kwargs["max_overflow"] = 20
+        kwargs["pool_size"] = 2 if settings.is_vercel else 10
+        kwargs["max_overflow"] = 3 if settings.is_vercel else 20
         kwargs["pool_recycle"] = 1800
 
     engine = create_engine(database_url, **kwargs)
@@ -49,6 +49,13 @@ def configure_database(database_url: str) -> None:
 def init_db() -> None:
     from . import models  # noqa: F401
     Base.metadata.create_all(bind=engine)
+    with SessionLocal.begin() as db:
+        seed_default_settings(db)
+
+
+def seed_default_settings(db: Session) -> None:
+    from .models import AppSetting
+
     default_settings = {
         "assistant_name": {"value": "JARVIS"},
         "default_model": {"value": settings.gemini_model},
@@ -65,12 +72,9 @@ def init_db() -> None:
             ]
         },
     }
-    with SessionLocal() as db:
-        for key, value in default_settings.items():
-            existing = db.get(models.AppSetting, key)
-            if existing is None:
-                db.add(models.AppSetting(key=key, value_json=value))
-        db.commit()
+    for key, value in default_settings.items():
+        if db.get(AppSetting, key) is None:
+            db.add(AppSetting(key=key, value_json=value))
 
 
 def check_db_health() -> bool:

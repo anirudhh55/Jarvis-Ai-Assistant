@@ -373,6 +373,20 @@ class JarvisMultiUserTests(unittest.TestCase):
         ])
         self.assertEqual([slot["start"].isoformat() for slot in slots], [timestamp(100), timestamp(130)])
 
+    def test_vercel_scheduler_requires_its_secret(self):
+        with patch.dict(os.environ, {"VERCEL": "1", "CRON_SECRET": "test-scheduler-secret"}), patch(
+            "main.run_due_tasks", new_callable=AsyncMock
+        ) as due, patch("main.send_due_push") as push:
+            path = "/api/internal/scheduled-tasks"
+            self.assertEqual(self.client.post(path).status_code, 401)
+            self.assertEqual(self.client.post(path, headers={"Authorization": "Bearer wrong"}).status_code, 401)
+            due.assert_not_awaited()
+            push.assert_not_called()
+            response = self.client.post(path, headers={"Authorization": "Bearer test-scheduler-secret"})
+            self.assertEqual(response.status_code, 200)
+            due.assert_awaited_once()
+            push.assert_called_once()
+
     def test_scheduled_reminder_delivers_once_and_is_private(self):
         alice, _ = self._register("reminders@example.com", "Reminders")
         bob, _ = self._register("separate@example.com", "Separate")

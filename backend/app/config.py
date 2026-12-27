@@ -28,11 +28,13 @@ def _parse_int(value: str | None, default: int, minimum: int = 1) -> int:
 
 
 def _normalize_database_url(raw_url: str | None) -> str:
-    if not raw_url or not raw_url.strip():
+    url = (raw_url or "").strip()
+    if os.getenv("VERCEL") == "1" and not url.startswith(("postgres://", "postgresql://", "postgresql+psycopg://")):
+        raise RuntimeError("The Vercel backend requires a PostgreSQL DATABASE_URL.")
+    if not url:
         db_path = (BACKEND_DIR / "data" / "jarvis.db").resolve()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         return f"sqlite:///{db_path.as_posix()}"
-    url = raw_url.strip()
     if url.startswith("postgres://"):
         return "postgresql+psycopg://" + url[len("postgres://"):]
     if url.startswith("postgresql://"):
@@ -143,6 +145,10 @@ class Settings:
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+    @property
+    def is_vercel(self) -> bool:
+        return os.getenv("VERCEL") == "1"
 
     @property
     def push_configured(self) -> bool:

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "fastapi",
+  "buildCommand": "python vercel_build.py",
+  "regions": ["sin1"],
+  "functions": {
+    "main.py": {
+      "maxDuration": 120,
+      "excludeFiles": "{test_main.py,.venv/**,venv/**,data/**}"
+    }
+  },
+  "schedules": {
+    "jarvis-scheduled-tasks": {
+      "path": "/api/internal/scheduled-tasks",
+      "schedule": "*/15 * * * *"
+    }
+  }
+}

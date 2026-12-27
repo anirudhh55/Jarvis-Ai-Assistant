@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+import os
+from secrets import compare_digest
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,7 +13,7 @@ from app.config import settings
 from app.database import check_db_health, init_db
 from app.http_client import close_http_client, init_http_client
 from app.routers import assistant, auth, automation, calendar, conversations, memories, preferences, projects, routines, settings as settings_router, tools
-from app.scheduler import push_loop, scheduler_loop
+from app.scheduler import push_loop, run_due_tasks, scheduler_loop, send_due_push
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,10 +24,11 @@ logger = logging.getLogger("jarvis")
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
+    if not settings.is_vercel:
+        init_db()
     await init_http_client()
     stop = asyncio.Event()
-    workers = [asyncio.create_task(scheduler_loop(stop)), asyncio.create_task(push_loop(stop))]
+    workers = [] if settings.is_vercel else [asyncio.create_task(scheduler_loop(stop)), asyncio.create_task(push_loop(stop))]
     logger.info("JARVIS backend started (env=%s, origins=%d)", settings.env, len(settings.cors_origins))
     try:
         yield
@@ -84,6 +87,19 @@ app.include_router(automation.router)
 app.include_router(calendar.router)
 app.include_router(projects.router)
 app.include_router(routines.router)
+
+
+@app.post("/api/internal/scheduled-tasks", include_in_schema=False)
+async def scheduled_tasks(request: Request):
+    if not settings.is_vercel:
+        raise HTTPException(status_code=404, detail="Not found.")
+    secret = os.getenv("CRON_SECRET", "")
+    authorization = request.headers.get("authorization", "")
+    if not secret or not compare_digest(authorization.encode(), f"Bearer {secret}".encode()):
+        raise HTTPException(status_code=401, detail="Invalid scheduler credentials.")
+    await run_due_tasks()
+    await asyncio.to_thread(send_due_push)
+    return {"status": "ok"}
 
 
 def _serve_spa_file(requested_path: str) -> FileResponse | None:

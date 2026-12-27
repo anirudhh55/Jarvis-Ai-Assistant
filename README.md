@@ -110,9 +110,11 @@ Serving the built SPA and API from the same origin lets browsers use secure `Htt
   ```
   Place an HTTPS reverse proxy in front of port 8000. `POSTGRES_PASSWORD` and `GEMINI_API_KEY` are required. `COOKIE_SECURE` defaults to `true`; set it to `false` only for local HTTP testing. Back up PostgreSQL before each upgrade. The container applies Alembic migrations before starting the API.
 
-### Option B: Separate Frontend (Vercel) + Backend (Render/Railway)
+### Option B: Separate Frontend and Backend
 1. Deploy `backend/` with `DATABASE_URL` pointing to PostgreSQL, `GEMINI_API_KEY`, `ENV=production`, and `CORS_ORIGINS=https://your-frontend.vercel.app`.
 2. Deploy `frontend/` on Vercel with `VITE_API_BASE_URL=https://your-backend-domain`. The client sends Bearer tokens from tab-scoped `sessionStorage` when running cross-origin. Same-origin deployment is preferred because it uses `HttpOnly` cookies.
+
+For a Vercel backend, use a separate FastAPI project with `backend/` as its root directory. Connect a PostgreSQL database to Production and set a random `CRON_SECRET` on the API project. The production build applies Alembic migrations and initializes default settings before serving requests. Vercel checks for due reminders and briefings every 15 minutes, so their delivery can be delayed until a scheduled run.
 
 ### Existing databases and rollback
 
