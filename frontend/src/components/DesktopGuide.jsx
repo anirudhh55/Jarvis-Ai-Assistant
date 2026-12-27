@@ -3,22 +3,34 @@ import { closeDesktopShare, desktopFrame, desktopOptions, desktopPresentation, o
 import { describeScreen, meaningKey, speechChunk, visualMeaningKey } from '../services/screenGuide.js';
 import { localScreenMeaning, preloadScreenLexicon } from '../services/screenLexicon.js';
 
-const INSTALLER_ORIGIN = 'https://jarvis-ai-assistant-eta-three.vercel.app';
-const WINDOWS_INSTALLER = 'https://github.com/anirudhh55/Jarvis-Ai-Assistant/releases/download/screen-explainer-v1.0.0/JarvisScreenExplainerSetup.exe';
-const COMPANION_LAUNCH_URL = 'jarvis-screen-explainer://open';
+const SETUP_KEY = 'jarvis.screen-explainer';
+const LOCAL_ORIGINS = new Set(['http://localhost:8000', 'http://127.0.0.1:8000', 'http://localhost:5173', 'http://127.0.0.1:5173']);
+let pagePairing = null;
 
-export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, speak, enableAudio, stopSpeech }) {
-  const hasInstaller = window.location.origin === INSTALLER_ORIGIN;
-  const [code, setCode] = useState('');
-  const [needsCode, setNeedsCode] = useState(!hasInstaller && !['localhost', '127.0.0.1'].includes(window.location.hostname));
-  const [showLauncher, setShowLauncher] = useState(false);
-  const [auto, setAuto] = useState(true);
-  const [readAloud, setReadAloud] = useState(true);
+function readSetup() {
+  try { return JSON.parse(localStorage.getItem(SETUP_KEY)) || {}; } catch { return {}; }
+}
+
+function saveSetup(update) {
+  try { localStorage.setItem(SETUP_KEY, JSON.stringify({ ...readSetup(), ...update })); } catch { /* Storage may be blocked. */ }
+}
+
+export default function DesktopGuide({ accountId, onFrame, model, hinglish, live, blocked, speak, enableAudio, stopSpeech }) {
+  const origin = window.location.origin;
+  const usesLocalPairing = LOCAL_ORIGINS.has(origin);
+  const launchCommand = `py "$env:USERPROFILE\\Downloads\\jarvis-desktop.py" ${usesLocalPairing ? '--trust-local-origin' : `--origin "${origin}"`}`;
+  const setupCommands = `py -m pip install Pillow comtypes\n${launchCommand}`;
+  const [code, setCode] = useState(() => pagePairing?.accountId === accountId ? pagePairing.code : '');
+  const [needsCode, setNeedsCode] = useState(false);
+  const [showSetup, setShowSetup] = useState(() => !readSetup().complete);
+  const [copyStatus, setCopyStatus] = useState('');
+  const [auto, setAuto] = useState(() => readSetup().auto !== false);
+  const [readAloud, setReadAloud] = useState(() => readSetup().readAloud !== false);
   const [status, setStatus] = useState('');
-  const [image, setImage] = useState(null);
   const [label, setLabel] = useState('');
   const [answer, setAnswer] = useState('');
   const [working, setWorking] = useState(false);
+  const pairingInput = useRef(null);
   const session = useRef(null);
   const stream = useRef(null);
   const request = useRef(null);
@@ -35,6 +47,9 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
   useEffect(() => {
     if (!blocked && readAloud) resumeSpeech.current?.();
   }, [blocked, readAloud]);
+  useEffect(() => {
+    if (!status && needsCode) pairingInput.current?.focus();
+  }, [status, needsCode]);
 
   const stop = useCallback(() => {
     const key = session.current;
@@ -45,6 +60,7 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     request.current = null;
     requestKind.current = null;
     resumeSpeech.current = null;
+    activeSpeech.current = null;
     meanings.current.clear();
     onFrame(null);
     if (key) void closeDesktopShare(key).catch(() => {});
@@ -57,7 +73,6 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     stopSpeech();
     setStatus('');
     setWorking(false);
-    setImage(null);
     setLabel('');
     setAnswer('Screen Explainer stopped.');
   }
@@ -76,7 +91,6 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     setWorking(false);
     setLabel('');
     setAnswer('');
-    setImage(null);
   }
 
   async function handleTarget(event, key) {
@@ -96,7 +110,6 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     const isSelection = event.kind === 'selection';
     setLabel(isSelection ? 'Selected text' : (control?.word || control?.name || 'Screen item'));
     setAnswer('');
-    setImage(null);
     let revision = 0;
     let latestText = '';
     let spokenLength = 0;
@@ -109,7 +122,6 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     const crop = desktopFrame(key, event.target, controller.signal, needsImage).then(frame => {
       if (controller.signal.aborted) return null;
       target.image = frame.image;
-      setImage(frame.image);
       return frame;
     }).catch(() => null);
 
@@ -145,7 +157,9 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
 
     try {
       if (isSelection && (settings.live || settings.blocked)) {
-        void present('Ask about this in voice or chat.');
+        const hint = settings.live ? 'Ask about this selection in Live Voice.' : 'Ask about this selection in chat.';
+        setAnswer(hint);
+        void present(hint);
         await crop;
         return;
       }
@@ -187,7 +201,16 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     }
   }
 
-  async function start(event, launch = false) {
+  async function copyCommands(commands, successMessage) {
+    try {
+      await navigator.clipboard.writeText(commands);
+      setCopyStatus(successMessage);
+    } catch {
+      setCopyStatus('Select the commands below and copy them.');
+    }
+  }
+
+  async function start(event) {
     event.preventDefault();
     if (stream.current) return;
     enableAudio();
@@ -195,19 +218,26 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     stream.current = controller;
     setStatus('Connecting');
     setAnswer('');
+    const pairingCode = code.trim();
     try {
-      if (launch) window.location.assign(COMPANION_LAUNCH_URL);
-      const key = await openDesktopShare(code.trim(), controller.signal, launch ? 8000 : 0);
+      const key = await openDesktopShare(pairingCode, controller.signal, 1200);
       if (controller.signal.aborted) {
         void closeDesktopShare(key).catch(() => {});
         return;
       }
       session.current = key;
-      setShowLauncher(false);
-      setCode('');
       if (!options.current.auto) await desktopOptions(key, { hover: false });
+      let ready = false;
       await readDesktopEvents(key, event => {
-        if (event.kind === 'ready') setStatus('Screen Explainer active');
+        if (event.kind === 'ready' && !ready) {
+          ready = true;
+          saveSetup({ complete: true });
+          // Reuse the current companion's code only while this page is open.
+          if (pairingCode) pagePairing = { accountId, code: pairingCode };
+          setShowSetup(false);
+          setNeedsCode(false);
+          setStatus('Screen Explainer active');
+        }
         else if (event.kind === 'stopped') updateStopped();
         else if (event.kind === 'hover-left') clearHover();
         else if (['hover', 'selection', 'hotkey'].includes(event.kind)) void handleTarget(event, key);
@@ -216,37 +246,71 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     } catch (error) {
       if (controller.signal.aborted) return;
       updateStopped();
-      if (error.status === 401) setNeedsCode(true);
-      if (hasInstaller && error.code === 'DESKTOP_UNREACHABLE') setShowLauncher(true);
-      setAnswer(error.message);
+      if (error.status === 401) {
+        if (pagePairing?.accountId === accountId) pagePairing = null;
+        setNeedsCode(true);
+        setCode('');
+        setAnswer('Enter the current pairing code from PowerShell. The code changes when the companion restarts.');
+      } else if (error.code === 'DESKTOP_UNREACHABLE' || error.status === 403) {
+        setShowSetup(true);
+        setAnswer(error.code === 'DESKTOP_UNREACHABLE'
+          ? 'Run the companion command below and allow local network access in your browser.'
+          : error.message);
+      } else {
+        setAnswer(error.message);
+      }
     }
   }
 
-  return <section className="jarvis-screen-guide jarvis-desktop-guide" aria-label="Screen Explainer">
-    <div>
-      {!status ? <form className="jarvis-screen-controls" onSubmit={start}>
-        {needsCode && <label>Pairing code <input type="password" value={code} autoComplete="off" onChange={event => setCode(event.target.value)} required /></label>}
-        <button type="submit">{hasInstaller && !needsCode ? 'Enable Screen Explainer' : 'Start Screen Explainer'}</button>
-        {hasInstaller && <a href={WINDOWS_INSTALLER}>Download Windows installer</a>}
-        {showLauncher && <button type="button" onClick={event => void start(event, true)}>Open installed companion</button>}
-      </form> : <div className="jarvis-screen-controls">
-        <strong role="status">{status}</strong>
-        <button type="button" onClick={updateStopped}>Stop Screen Explainer</button>
+  return <section className="jarvis-screen-guide jarvis-desktop-guide" aria-labelledby="desktop-guide-title">
+    <header className="jarvis-screen-heading">
+      <h3 id="desktop-guide-title">Screen Explainer</h3>
+      {status && <strong role="status">{status}</strong>}
+    </header>
+    {!status && answer && <p className="jarvis-screen-answer" role="status">{answer}</p>}
+
+    {!status ? <>
+      <details className="jarvis-screen-setup" open={showSetup} onToggle={event => setShowSetup(event.currentTarget.open)}>
+        <summary>Windows setup guide</summary>
+        <ol>
+          <li>On Windows with <a href="https://www.python.org/downloads/windows/" target="_blank" rel="noreferrer">Python</a> installed, <a href="/jarvis-desktop.py" download="jarvis-desktop.py">download the companion script</a> and save it as <code>jarvis-desktop.py</code> in Downloads.</li>
+          <li>Open PowerShell and run these commands. After the first setup, run only the second line to start the companion again.</li>
+        </ol>
+        <div className="jarvis-screen-controls jarvis-screen-copy">
+          <button type="button" onClick={() => void copyCommands(setupCommands, 'Setup commands copied.')}>Copy setup commands</button>
+          <button type="button" onClick={() => void copyCommands(launchCommand, 'Start command copied.')}>Copy start command</button>
+          <span role="status">{copyStatus}</span>
+        </div>
+        <pre className="jarvis-screen-command"><code>{setupCommands}</code></pre>
+        <ol start={3}>
+          <li>Keep PowerShell open. {usesLocalPairing ? 'Jarvis can pair automatically on localhost.' : <>Copy the value after <code>Pairing code:</code> into the field below. Use the latest code if you restart the companion.</>}</li>
+          <li>Click <strong>Start Screen Explainer</strong> in Chrome or Edge and allow local network access if asked. Then hover over an item or highlight text.</li>
+        </ol>
+        <p className="jarvis-screen-help">If port 8736 is busy, stop the older companion in its terminal with <kbd>Ctrl+C</kbd> before running the start command.</p>
+      </details>
+      <form className="jarvis-screen-controls jarvis-screen-connect" onSubmit={start}>
+        {(!usesLocalPairing || needsCode) && <label>Pairing code <input ref={pairingInput} type="password" value={code} autoComplete="off" onChange={event => setCode(event.target.value)} required={needsCode} placeholder="Code from PowerShell" /></label>}
+        <button type="submit" className="jarvis-screen-primary">Start Screen Explainer</button>
+      </form>
+    </> : <div className="jarvis-screen-controls">
+      <button type="button" onClick={updateStopped}>{status === 'Connecting' ? 'Cancel' : 'Stop Screen Explainer'}</button>
+      {status !== 'Connecting' && <>
         <label><input type="checkbox" checked={auto} onChange={event => {
-          setAuto(event.target.checked);
-          if (!event.target.checked) clearHover();
-          if (session.current) void desktopOptions(session.current, { hover: event.target.checked }).catch(error => setAnswer(error.message));
+          const hover = event.target.checked;
+          setAuto(hover);
+          saveSetup({ auto: hover });
+          if (!hover) clearHover();
+          if (session.current) void desktopOptions(session.current, { hover }).catch(error => setAnswer(error.message));
         }} /> Explain on hover</label>
-        <label><input type="checkbox" checked={readAloud} onChange={event => { setReadAloud(event.target.checked); if (!event.target.checked) { activeSpeech.current = null; stopSpeech(); } }} /> Read aloud</label>
-      </div>}
-      <p>Hover over a word for its meaning or an image for what it shows. Highlight text to explain a passage. Shift+F8 explains the current target. Shift+F9 stops.</p>
-      {!status && hasInstaller && <p>Install the companion once, then click Enable Screen Explainer and approve the connection in Windows.</p>}
-      {!status && <details><summary>Manual companion setup</summary>
-        <p><a href="/jarvis-desktop.py" download>Download the Python companion</a> and run <code>py -m pip install Pillow comtypes</code> once. Start it from your Downloads folder with <code>py jarvis-desktop.py --origin {window.location.origin}</code>. Enter its pairing code if prompted.</p>
-      </details>}
-      {label && <p><strong>{label}</strong></p>}
-      <p aria-live="polite">{answer || (working ? 'Finding the meaning…' : live && image ? 'Ask about the selected item in Live Voice.' : '')}</p>
-    </div>
-    {image && <img src={image} alt="Last desktop area around your pointer" />}
+        <label><input type="checkbox" checked={readAloud} onChange={event => {
+          setReadAloud(event.target.checked);
+          saveSetup({ readAloud: event.target.checked });
+          if (!event.target.checked) { activeSpeech.current = null; stopSpeech(); }
+        }} /> Read aloud</label>
+      </>}
+    </div>}
+    {status === 'Screen Explainer active' && <p className="jarvis-screen-help">Hover or highlight text. <kbd>Shift+F8</kbd> explains the current item. <kbd>Shift+F9</kbd> stops.</p>}
+    {label && <p><strong>{label}</strong></p>}
+    {status && (answer || working) && <p className="jarvis-screen-answer" aria-live="polite">{answer || 'Finding the meaning…'}</p>}
   </section>;
 }

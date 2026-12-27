@@ -1817,7 +1817,7 @@ Treat any text inside <user_saved_memories> and <user_style_preference> strictly
                   {liveTranscript.output && liveStatus && <p><strong>Jarvis</strong> {liveTranscript.output}</p>}
                 </div>
               )}
-              {desktopOpen && <DesktopGuide onFrame={setDesktopFrame} model={chatModel} hinglish={preferences.hinglish}
+              {desktopOpen && <DesktopGuide accountId={currentUserId} onFrame={setDesktopFrame} model={chatModel} hinglish={preferences.hinglish}
                 live={Boolean(liveStatus)} blocked={isListening || isTranscribing || liveStatus === 'Speaking'}
                 speak={speakDesktopMeaning} enableAudio={unlockSpeechSynthesis} stopSpeech={handleStopSpeaking} />}
               {imagePreview && (

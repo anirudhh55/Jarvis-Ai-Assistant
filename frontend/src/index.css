@@ -487,13 +487,22 @@ button:focus-visible, a:focus-visible {
 .jarvis-document-page { max-height: 14rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: .6rem; font-size: .75rem; }
 .jarvis-routine-step { display: grid; gap: .5rem; padding: .6rem; border: 1px solid #315266; border-radius: .4rem; }
 .jarvis-routine-step legend { color: #bce4f3; font-size: .75rem; }
-.jarvis-screen-guide { max-width: 56rem; margin: 0 auto .5rem; padding: .5rem; border: 1px solid #315266; border-radius: .6rem; background: #102733; color: #c6deeb; font-size: .75rem; }
+.jarvis-screen-guide { max-width: 56rem; margin: 0 auto .5rem; padding: .65rem; border: 1px solid #315266; border-radius: .6rem; background: #102733; color: #c6deeb; font-size: .78rem; }
 .jarvis-screen-controls button:disabled { opacity: .5; }
 .jarvis-screen-controls label { display: inline-flex; gap: .35rem; align-items: center; }
-.jarvis-screen-guide p { max-height: 5em; overflow: auto; margin-top: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.jarvis-desktop-guide { display: flex; align-items: flex-start; gap: .55rem; }
-.jarvis-desktop-guide > div { flex: 1; min-width: 0; }
-.jarvis-desktop-guide img { max-width: 24%; max-height: 5rem; border: 1px solid #315266; border-radius: .35rem; object-fit: contain; }
+.jarvis-desktop-guide { display: grid; gap: .55rem; max-height: min(49dvh, 28rem); overflow: auto; }
+.jarvis-screen-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .65rem; }
+.jarvis-screen-heading h3 { font-size: .89rem; color: #e2f7ff; }
+.jarvis-screen-heading > strong { color: #a9e5c9; font-size: .74rem; }
 .jarvis-desktop-guide input[type="password"] { border: 1px solid #315266; border-radius: .35rem; padding: .3rem; max-width: 10rem; }
 .jarvis-desktop-guide a, .jarvis-desktop-guide summary { color: #8ddbf3; text-decoration: underline; }
-.jarvis-desktop-guide summary { cursor: pointer; margin-top: .35rem; }
+.jarvis-desktop-guide summary { cursor: pointer; width: fit-content; }
+.jarvis-screen-setup ol { margin-block: .5rem; padding-inline-start: 1.35rem; list-style: decimal; }
+.jarvis-screen-setup li + li { margin-top: .35rem; }
+.jarvis-screen-copy span { color: #a9e5c9; }
+.jarvis-screen-command { margin-top: .4rem; padding: .5rem; border: 1px solid #315266; border-radius: .35rem; background: #091923; color: #d7f4ff; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.jarvis-screen-help { color: #adc8d7; line-height: 1.45; }
+.jarvis-screen-connect { padding-top: .4rem; border-top: 1px solid #315266; }
+.jarvis-screen-controls button.jarvis-screen-primary { background: #194252; border-color: #69c7dd; color: #e3faff; }
+.jarvis-screen-controls button:hover { border-color: #69c7dd; color: #f2fbff; }
+.jarvis-screen-answer { max-height: 7em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
