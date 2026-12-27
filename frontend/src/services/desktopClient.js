@@ -8,7 +8,9 @@ async function desktopRequest(path, options) {
     });
   } catch (error) {
     if (error.name === 'AbortError') throw error;
-    throw new Error('Could not reach this PC’s companion. Start it for this Jarvis address and allow browser access to loopback.', { cause: error });
+    const networkError = new Error('Could not reach this PC’s companion. Allow local network access if your browser asks.', { cause: error });
+    networkError.code = 'DESKTOP_UNREACHABLE';
+    throw networkError;
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -19,11 +21,20 @@ async function desktopRequest(path, options) {
   return response;
 }
 
-export async function openDesktopShare(code, signal) {
+export async function openDesktopShare(code, signal, waitMs = 0) {
   const headers = code ? { Authorization: `Bearer ${code}` } : {};
-  const response = await desktopRequest('/session', { method: 'POST', headers, signal });
-  const { session } = await response.json();
-  return session;
+  const deadline = performance.now() + waitMs;
+  while (true) {
+    signal?.throwIfAborted();
+    try {
+      const response = await desktopRequest('/session', { method: 'POST', headers, signal });
+      const { session } = await response.json();
+      return session;
+    } catch (error) {
+      if (error.code !== 'DESKTOP_UNREACHABLE' || performance.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 350));
+    }
+  }
 }
 
 export async function closeDesktopShare(session) {

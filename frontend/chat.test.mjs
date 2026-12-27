@@ -53,6 +53,26 @@ test('desktop loopback stream receives pointer events split across packets', asy
   assert.deepEqual(events, [{ kind: 'hotkey', target: 'sample' }, { kind: 'stopped' }])
 })
 
+test('opening an installed companion waits for loopback and pairs without a code', async () => {
+  let attempts = 0
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:8736/session')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.headers.Authorization, undefined)
+    if (++attempts === 1) throw new TypeError('Connection refused')
+    return new Response(JSON.stringify({ session: 'approved-session' }), { status: 201 })
+  }
+  assert.equal(await desktop.openDesktopShare('', new AbortController().signal, 1500), 'approved-session')
+  assert.equal(attempts, 2)
+
+  globalThis.fetch = async () => {
+    attempts += 1
+    return new Response(JSON.stringify({ detail: 'Approval declined' }), { status: 403 })
+  }
+  await assert.rejects(desktop.openDesktopShare('', new AbortController().signal, 1500), { status: 403 })
+  assert.equal(attempts, 3)
+})
+
 test('screen speech starts with a streamed sentence and keeps the remainder', () => {
   assert.equal(screenGuide.speechChunk('Track Changes records edits'), 0)
   assert.equal(screenGuide.speechChunk('Version 2.5 handles the file. Turn it on'), 'Version 2.5 handles the file.'.length)

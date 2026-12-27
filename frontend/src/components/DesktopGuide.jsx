@@ -3,9 +3,15 @@ import { closeDesktopShare, desktopFrame, desktopOptions, desktopPresentation, o
 import { describeScreen, meaningKey, speechChunk, visualMeaningKey } from '../services/screenGuide.js';
 import { localScreenMeaning, preloadScreenLexicon } from '../services/screenLexicon.js';
 
+const INSTALLER_ORIGIN = 'https://jarvis-ai-assistant-eta-three.vercel.app';
+const WINDOWS_INSTALLER = 'https://github.com/anirudhh55/Jarvis-Ai-Assistant/releases/download/screen-explainer-v1.0.0/JarvisScreenExplainerSetup.exe';
+const COMPANION_LAUNCH_URL = 'jarvis-screen-explainer://open';
+
 export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, speak, enableAudio, stopSpeech }) {
+  const hasInstaller = window.location.origin === INSTALLER_ORIGIN;
   const [code, setCode] = useState('');
-  const [needsCode, setNeedsCode] = useState(!['localhost', '127.0.0.1'].includes(window.location.hostname));
+  const [needsCode, setNeedsCode] = useState(!hasInstaller && !['localhost', '127.0.0.1'].includes(window.location.hostname));
+  const [showLauncher, setShowLauncher] = useState(false);
   const [auto, setAuto] = useState(true);
   const [readAloud, setReadAloud] = useState(true);
   const [status, setStatus] = useState('');
@@ -181,7 +187,7 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     }
   }
 
-  async function start(event) {
+  async function start(event, launch = false) {
     event.preventDefault();
     if (stream.current) return;
     enableAudio();
@@ -190,12 +196,14 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     setStatus('Connecting');
     setAnswer('');
     try {
-      const key = await openDesktopShare(code.trim(), controller.signal);
+      if (launch) window.location.assign(COMPANION_LAUNCH_URL);
+      const key = await openDesktopShare(code.trim(), controller.signal, launch ? 8000 : 0);
       if (controller.signal.aborted) {
         void closeDesktopShare(key).catch(() => {});
         return;
       }
       session.current = key;
+      setShowLauncher(false);
       setCode('');
       if (!options.current.auto) await desktopOptions(key, { hover: false });
       await readDesktopEvents(key, event => {
@@ -209,6 +217,7 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
       if (controller.signal.aborted) return;
       updateStopped();
       if (error.status === 401) setNeedsCode(true);
+      if (hasInstaller && error.code === 'DESKTOP_UNREACHABLE') setShowLauncher(true);
       setAnswer(error.message);
     }
   }
@@ -217,8 +226,9 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
     <div>
       {!status ? <form className="jarvis-screen-controls" onSubmit={start}>
         {needsCode && <label>Pairing code <input type="password" value={code} autoComplete="off" onChange={event => setCode(event.target.value)} required /></label>}
-        <button type="submit">Start Screen Explainer</button>
-        <a href="/jarvis-desktop.py" download>Download Windows companion</a>
+        <button type="submit">{hasInstaller && !needsCode ? 'Enable Screen Explainer' : 'Start Screen Explainer'}</button>
+        {hasInstaller && <a href={WINDOWS_INSTALLER}>Download Windows installer</a>}
+        {showLauncher && <button type="button" onClick={event => void start(event, true)}>Open installed companion</button>}
       </form> : <div className="jarvis-screen-controls">
         <strong role="status">{status}</strong>
         <button type="button" onClick={updateStopped}>Stop Screen Explainer</button>
@@ -230,8 +240,9 @@ export default function DesktopGuide({ onFrame, model, hinglish, live, blocked, 
         <label><input type="checkbox" checked={readAloud} onChange={event => { setReadAloud(event.target.checked); if (!event.target.checked) { activeSpeech.current = null; stopSpeech(); } }} /> Read aloud</label>
       </div>}
       <p>Hover over a word for its meaning or an image for what it shows. Highlight text to explain a passage. Shift+F8 explains the current target. Shift+F9 stops.</p>
-      {!status && <details><summary>Companion setup</summary>
-        <p>Download the companion and run <code>py -m pip install Pillow comtypes</code> once. Start it from your Downloads folder with <code>py jarvis-desktop.py --origin {window.location.origin}</code>. Enter its pairing code if prompted.</p>
+      {!status && hasInstaller && <p>Install the companion once, then click Enable Screen Explainer and approve the connection in Windows.</p>}
+      {!status && <details><summary>Manual companion setup</summary>
+        <p><a href="/jarvis-desktop.py" download>Download the Python companion</a> and run <code>py -m pip install Pillow comtypes</code> once. Start it from your Downloads folder with <code>py jarvis-desktop.py --origin {window.location.origin}</code>. Enter its pairing code if prompted.</p>
       </details>}
       {label && <p><strong>{label}</strong></p>}
       <p aria-live="polite">{answer || (working ? 'Finding the meaning…' : live && image ? 'Ask about the selected item in Live Voice.' : '')}</p>

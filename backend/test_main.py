@@ -11,7 +11,7 @@ import runpy
 import tempfile
 from threading import Thread
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -260,6 +260,32 @@ class DesktopCompanionTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
+
+    def test_installed_companion_pairs_only_after_windows_approval(self):
+        origin = self.desktop["LIVE_ORIGIN"]
+        approval = Mock(side_effect=[False, True])
+        server = self.desktop["CompanionServer"](None, {origin}, set(), "unused", port=0, approve=approval)
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with httpx.Client(base_url=f"http://127.0.0.1:{server.server_port}", timeout=5) as client:
+                response = client.post("/session", headers={"Origin": "https://another.example"})
+                self.assertEqual(response.status_code, 403)
+                approval.assert_not_called()
+                headers = {"Origin": origin}
+                self.assertEqual(client.post("/session", headers={**headers, "Authorization": "Bearer wrong"}).status_code, 401)
+                approval.assert_not_called()
+                self.assertEqual(client.post("/session", headers=headers).status_code, 403)
+                self.assertIsNone(server.share)
+                started = client.post("/session", headers=headers).raise_for_status()
+                self.assertEqual(started.headers["Access-Control-Allow-Origin"], origin)
+                self.assertEqual(approval.call_args_list, [call(origin), call(origin)])
+                headers["X-Jarvis-Session"] = started.json()["session"]
+                client.delete("/session", headers=headers).raise_for_status()
+        finally:
+            server.shutdown()
+            server.server_close()
+            worker.join(timeout=2)
 
 
 class FakeStreamClient:

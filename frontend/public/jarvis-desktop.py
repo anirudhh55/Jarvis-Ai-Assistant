@@ -19,6 +19,8 @@ from urllib.parse import urlsplit
 
 PORT = 8736
 LOCAL_ORIGINS = {"http://localhost:8000", "http://127.0.0.1:8000", "http://localhost:5173", "http://127.0.0.1:5173"}
+LIVE_ORIGIN = "https://jarvis-ai-assistant-eta-three.vercel.app"
+LAUNCH_URL = "jarvis-screen-explainer://open"
 SESSION_SECONDS = 30 * 60
 HOVER_SECONDS = 0.22
 SELECTION_MAX = 1400
@@ -740,13 +742,14 @@ class Share:
 
 
 class CompanionServer(ThreadingHTTPServer):
-    def __init__(self, desktop, origins, trusted, pairing_code, port=PORT, tooltip=None, lookup=None):
+    def __init__(self, desktop, origins, trusted, pairing_code, port=PORT, tooltip=None, lookup=None, approve=None):
         self.desktop = desktop
         self.origins = origins
         self.trusted = trusted
         self.pairing_code = pairing_code
         self.tooltip = tooltip
         self.lookup = lookup
+        self.approve = approve
         self.lock = Lock()
         self.share = None
         super().__init__(("127.0.0.1", port), Handler)
@@ -809,8 +812,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         supplied = self.headers.get("Authorization", "").encode()
         if origin not in self.server.trusted and not secrets.compare_digest(supplied, f"Bearer {self.server.pairing_code}".encode()):
-            self.respond(401, {"detail": "Enter the pairing code shown in the desktop companion window."})
-            return
+            if supplied or self.server.approve is None:
+                self.respond(401, {"detail": "Enter the pairing code shown in the desktop companion window."})
+                return
+            if not self.server.approve(origin):
+                self.respond(403, {"detail": "Allow Screen Explainer in the Windows prompt, then try again."})
+                return
         with self.server.lock:
             now = monotonic()
             active = self.server.share
@@ -1051,17 +1058,104 @@ def web_origin(value):
     raise argparse.ArgumentTypeError("Use the HTTPS origin of your Jarvis app or its localhost URL.")
 
 
+def windows_message(message, flags):
+    box = ctypes.WinDLL("user32").MessageBoxW
+    box.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
+    box.restype = ctypes.c_int
+    return box(None, message, "Jarvis Screen Explainer", flags | 0x00050000)  # Foreground and topmost.
+
+
+class WindowsApproval:
+    registry_key = r"Software\Jarvis\ScreenExplainer"
+
+    def __init__(self):
+        self.lock = Lock()
+
+    def __call__(self, origin):
+        import winreg
+
+        if origin != LIVE_ORIGIN or not self.lock.acquire(blocking=False):
+            return False
+        try:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, self.registry_key) as key:
+                    if winreg.QueryValueEx(key, origin) == (1, winreg.REG_DWORD):
+                        return True
+            except OSError:
+                pass
+            result = windows_message(
+                f"Allow {LIVE_ORIGIN} to use Screen Explainer on this PC?\n\n"
+                "While Screen Explainer is active, Jarvis sends selected text and cropped screenshots "
+                "of the items you point at to explain them. Press Shift+F9 to stop a session.",
+                0x00000124,  # Yes/No, question icon, No selected by default.
+            )
+            if result != 6:  # IDYES
+                return False
+            try:
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.registry_key) as key:
+                    winreg.SetValueEx(key, origin, 0, winreg.REG_DWORD, 1)
+            except OSError:
+                pass  # An approved connection can proceed even if Windows cannot remember it.
+            return True
+        finally:
+            self.lock.release()
+
+
+def claim_installed_instance():
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.CreateMutexW(None, False, r"Local\JarvisScreenExplainer.App")
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        kernel.CloseHandle(handle)
+        return None
+    # Keep the mutex open for the lifetime of the installed companion process.
+    return handle
+
+
+def verify_installed_runtime():
+    import tkinter
+
+    tkinter.Tcl()
+    WindowsDesktop()
+    lookup = ControlLookup()
+    deadline = monotonic() + 15
+    while not lookup.available and monotonic() < deadline:
+        sleep(0.05)
+    return lookup.available
+
+
 def main():
+    installed = getattr(sys, "frozen", False)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--origin", type=web_origin, action="append", help="Exact HTTPS origin of the hosted Jarvis app.")
-    parser.add_argument("--trust-local-origin", action="store_true", help="Allow locally running Jarvis on port 8000 or 5173 without a pairing code.")
+    if installed:
+        parser.add_argument("launch_url", nargs="?")
+        parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
+    else:
+        parser.add_argument("--origin", type=web_origin, action="append", help="Exact HTTPS origin of the hosted Jarvis app.")
+        parser.add_argument("--trust-local-origin", action="store_true", help="Allow locally running Jarvis on port 8000 or 5173 without a pairing code.")
     args = parser.parse_args()
     if sys.platform != "win32":
         parser.error("Screen Explainer currently requires Windows.")
-    origins = set(args.origin or LOCAL_ORIGINS)
-    trusted = LOCAL_ORIGINS & origins if args.trust_local_origin else set()
+    if installed and args.self_test:
+        try:
+            raise SystemExit(0 if verify_installed_runtime() else 1)
+        except Exception:
+            raise SystemExit(1)
+    origins = {LIVE_ORIGIN} if installed else set(args.origin or LOCAL_ORIGINS)
+    trusted = LOCAL_ORIGINS & origins if not installed and args.trust_local_origin else set()
+    approve = WindowsApproval() if installed else None
     pairing_code = secrets.token_urlsafe(18)
     try:
+        if installed:
+            if args.launch_url not in (None, LAUNCH_URL, LAUNCH_URL + "/"):
+                return
+            if not claim_installed_instance():
+                return
         set_process_dpi = ctypes.WinDLL("user32").SetProcessDpiAwarenessContext
         set_process_dpi.argtypes = [ctypes.c_void_p]
         set_process_dpi.restype = wintypes.BOOL
@@ -1069,13 +1163,16 @@ def main():
         desktop = WindowsDesktop()
         desktop.user32.SetThreadDpiAwarenessContext(PER_MONITOR_AWARE_V2)
         tooltip = PointerTooltip(desktop)
-        server = CompanionServer(desktop, origins, trusted, pairing_code, tooltip=tooltip, lookup=ControlLookup())
+        server = CompanionServer(desktop, origins, trusted, pairing_code, tooltip=tooltip, lookup=ControlLookup(), approve=approve)
     except ImportError:
         parser.error("Install Pillow with: py -m pip install Pillow")
     except OSError as error:
+        if installed:
+            windows_message(f"Could not start Screen Explainer.\n\n{error}", 0x00000010)
+            return
         parser.error(f"Could not start the companion: {error}")
     print(f"Jarvis Screen Explainer is listening on 127.0.0.1:{PORT}.", flush=True)
-    if origins - trusted:
+    if not installed and origins - trusted:
         print(f"Pairing code: {pairing_code}", flush=True)
     print("Start Screen Explainer in Jarvis. Hover or highlight text to explain it. Shift+F9 stops the session.", flush=True)
     with server:
